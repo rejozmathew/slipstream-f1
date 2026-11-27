@@ -262,7 +262,16 @@ button { transition:background-color 120ms ease,color 120ms ease,border-color 12
   .follow-strip span { width:100%; font-size:8px; }
   .driver-view-actions button { min-height:44px; }
   .app-shell .driver-focus-view { height:auto; }
-  .app-shell .driver-hero { grid-template-columns:50px minmax(0,1fr); }
+  .driver-focus-grid {
+    grid-template-columns:minmax(0,1fr);
+    grid-template-areas:"current" "map" "strategy" "history" "pits";
+  }
+  .driver-focus-grid > .driver-pirelli-context { grid-area:strategy; }
+  .driver-focus-grid .pit-history-list > div { display:flex; flex-wrap:wrap; }
+  .driver-focus-grid .driver-tyre-bank { flex-wrap:wrap; }
+  .app-shell .driver-hero { grid-template-columns:minmax(0,1fr) auto; }
+  .app-shell .driver-hero-actions { justify-self:start; }
+  .app-shell .driver-identity { overflow-wrap:anywhere; }
   .app-shell .driver-hero-position { grid-column:2; }
   .app-shell .driver-identity h1 { font-size:24px; }
   .settings-section { padding:14px; }
