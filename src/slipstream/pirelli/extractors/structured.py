@@ -30,6 +30,9 @@ _NOMINATION_LANGUAGE = (
 
 _UNKNOWN_APPLICABILITY = FactApplicability()
 _WEEKEND_APPLICABILITY = FactApplicability(session_scope=SessionScope.WEEKEND)
+_NOMINATION_CLAUSE_BOUNDARY = re.compile(
+    r"(?<=[.!?;])\s+|,\s+(?=while\b|whereas\b)", re.IGNORECASE
+)
 
 
 def _codes(value: str) -> tuple[str, ...]:
@@ -77,7 +80,7 @@ def extract_compound_nominations(
     # Split additionally on semicolons; multi-event Pirelli nomination releases often
     # place one event selection per sentence/clause.
     clauses = [
-        part.strip() for part in re.split(r"(?<=[.!?;])\s+", text) if part.strip()
+        part.strip() for part in _NOMINATION_CLAUSE_BOUNDARY.split(text) if part.strip()
     ]
     multi_event = is_multi_event_nomination_article(text)
     nomination_clause_count = sum(len(_codes(clause)) >= 3 for clause in clauses)
@@ -354,19 +357,28 @@ _MULTI_EVENT_PLURAL = re.compile(
     rf"\b{_NAME_TOKEN}(?:\s*,\s*|\s+and\s+){_NAME_TOKEN}\s+"
     r"(?:Grands? Prix|GRANDS? PRIX)\b"
 )
+_MULTI_EVENT_ROUNDS = re.compile(
+    r"\b(?:selections? for|selected for) the (?:final |next )?"
+    r"(?:two|three|four|five|[2-9]) (?:rounds|races)\b",
+    re.IGNORECASE,
+)
 
 
 def is_multi_event_article(text: str) -> bool:
     """Identify explicit multi-event prose without inferring unnamed locations."""
 
     named = {name.casefold() for name in _NAMED_GRAND_PRIX.findall(text)}
-    return len(named) > 1 or _MULTI_EVENT_PLURAL.search(text) is not None
+    return bool(
+        len(named) > 1
+        or _MULTI_EVENT_PLURAL.search(text)
+        or _MULTI_EVENT_ROUNDS.search(text)
+    )
 
 
 def is_multi_event_nomination_article(text: str) -> bool:
     """Identify a release carrying separate nomination triplets for several events."""
 
-    clauses = re.split(r"(?<=[.!?;])\s+", text)
+    clauses = _NOMINATION_CLAUSE_BOUNDARY.split(text)
     return is_multi_event_article(text) and sum(
         len(_codes(clause)) >= 3 for clause in clauses
     ) > 1

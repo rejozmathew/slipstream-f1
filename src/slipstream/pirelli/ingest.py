@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
@@ -39,6 +40,7 @@ from .discovery import (
     discover_official_assets,
     entries_from_event_archive,
     entries_from_event_feed,
+    known_event_scope_conflict,
     parse_formula1_feed,
     pirelli_event_archive_urls,
     pirelli_event_rss_url,
@@ -76,6 +78,9 @@ class PirelliIngestionReport:
     normalized_release_ids: tuple[str, ...]
     skipped_release_urls: tuple[str, ...]
     issues: tuple[str, ...]
+    discovered_releases: int = 0
+    strategy_options: int = 0
+    skip_reasons: tuple[tuple[str, int], ...] = ()
 
 
 class PirelliIngestionService:
@@ -102,8 +107,11 @@ class PirelliIngestionService:
         skipped: list[str] = []
         issues: list[str] = []
         seen_urls: set[str] = set()
+        skip_reasons: Counter[str] = Counter()
+        strategy_options = 0
 
         async def consume(entries: tuple[FeedEntry, ...]) -> None:
+            nonlocal strategy_options
             candidates = discover_for_meeting(entries, target.meeting)
             for candidate in candidates:
                 if candidate.entry.url in seen_urls:
@@ -111,6 +119,7 @@ class PirelliIngestionService:
                 seen_urls.add(candidate.entry.url)
                 if candidate.status != ExtractionStatus.ACCEPTED:
                     skipped.append(candidate.entry.url)
+                    skip_reasons["event_scope_unproven"] += 1
                     continue
                 try:
                     release = await self._normalize_release(
@@ -123,6 +132,7 @@ class PirelliIngestionService:
                     continue
                 if release is None:
                     skipped.append(candidate.entry.url)
+                    skip_reasons["no_applicable_facts"] += 1
                     continue
                 save_normalized_release(
                     self.archive,
@@ -130,6 +140,9 @@ class PirelliIngestionService:
                     release=release,
                 )
                 normalized.append(release.release_id)
+                strategy_options += len(release.strategies)
+                if not release.strategies:
+                    skip_reasons["normalized_without_strategy"] += 1
                 if target.session_scope == SessionScope.RACE and release.strategies:
                     normalized_purposes.add(ReleasePurpose.RACE_STRATEGY)
                 elif any(
@@ -175,7 +188,14 @@ class PirelliIngestionService:
             except Exception as error:  # noqa: BLE001 - exact feed is optional
                 logger.debug("Pirelli event RSS discovery failed: %s", error)
                 issues.append(f"event RSS discovery: {type(error).__name__}: {error}")
-        return PirelliIngestionReport(tuple(normalized), tuple(skipped), tuple(issues))
+        return PirelliIngestionReport(
+            tuple(normalized),
+            tuple(skipped),
+            tuple(issues),
+            discovered_releases=len(seen_urls),
+            strategy_options=strategy_options,
+            skip_reasons=tuple(sorted(skip_reasons.items())),
+        )
 
     async def discovery_entries(
         self,
@@ -382,7 +402,12 @@ class PirelliIngestionService:
             if nomination_result.accepted and isinstance(fact, CompoundSelection)
         )
         code_map = selections[-1].code_map() if selections else None
-        purpose_scope = _strategy_scope(purpose)
+        # A nomination found only by summary may carry several events. Its
+        # event-local compound clause is the only evidence this match authorizes.
+        nomination_only = candidate.match_reason == "meeting_alias_in_summary"
+        purpose_scope = (
+            SessionScope.UNKNOWN if nomination_only else _strategy_scope(purpose)
+        )
         strategies: tuple[StrategyOption, ...] = ()
         if purpose_scope == target.session_scope:
             strategy_result = extract_strategy_prose(
@@ -408,6 +433,7 @@ class PirelliIngestionService:
                 target.session_scope != SessionScope.RACE
                 or asset_candidate.status != ExtractionStatus.ACCEPTED
                 or not acquire_linked_assets
+                or nomination_only
             ):
                 continue
             asset = await self.client.acquire(
@@ -474,7 +500,7 @@ class PirelliIngestionService:
                 meeting_aliases=aliases,
                 sections=document.article_sections,
             )
-            if context_scope is not None
+            if context_scope is not None and not nomination_only
             else ()
         )
         if not (selections or strategies or banks or facts):
@@ -570,6 +596,8 @@ class PirelliIngestionService:
         document: HtmlDocument,
     ) -> ReleaseCandidate | None:
         """Reconstruct only discovery scope that the archive can still prove."""
+        if known_event_scope_conflict(target.meeting.meeting_key, artifact.source_url):
+            return None
 
         exact_event = self.archive.has_exact_event_discovery(
             target.meeting.meeting_key, artifact.artifact_id

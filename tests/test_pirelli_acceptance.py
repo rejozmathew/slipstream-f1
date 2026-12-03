@@ -18,7 +18,10 @@ from slipstream.catalog import CATALOG_FORMAT
 from slipstream.pirelli.acquisition import AcquiredArtifact, PirelliPublicClient
 from slipstream.pirelli.archive import PirelliArchive, save_normalized_release
 from slipstream.pirelli.backfill import PirelliHistoricalCoordinator
-from slipstream.pirelli.config import NORMALIZER_VERSION
+from slipstream.pirelli.config import (
+    BUNDLED_SEED_NORMALIZER_VERSION,
+    NORMALIZER_VERSION,
+)
 from slipstream.pirelli.contracts import (
     Compound,
     ContextFact,
@@ -221,7 +224,7 @@ def test_bundled_seed_records_horizon_and_exact_materialized_contents():
     )
     payload = validate_pirelli_seed(seed_path)
 
-    assert payload["normalizerVersion"] == NORMALIZER_VERSION
+    assert payload["normalizerVersion"] == BUNDLED_SEED_NORMALIZER_VERSION
     assert payload["coverage"]["fromSeason"] == 2017
     assert payload["coverage"]["throughSeason"] == 2026
     assert payload["horizon"] == payload["coverage"]

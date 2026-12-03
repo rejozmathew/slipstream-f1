@@ -77,6 +77,36 @@ def pirelli_event_tag(season: int, canonical_name: str) -> str:
     return name if name.casefold().startswith(prefix.casefold()) else f"{prefix}{name}"
 
 
+def official_event_tag_aliases(season: int, canonical_name: str) -> tuple[str, ...]:
+    # Country names are not exact event identities. The US, for example, hosts
+    # separate Austin, Miami and Las Vegas rounds in the same season.
+    aliases = {
+        "mexico city grand prix": ("Mexican Grand Prix", "Mexico Grand Prix"),
+        "são paulo grand prix": ("Brazilian Grand Prix",),
+        "sao paulo grand prix": ("Brazilian Grand Prix",),
+        "brazil grand prix": ("Brazilian Grand Prix",),
+    }
+    return tuple(
+        pirelli_event_tag(season, name)
+        for name in aliases.get(canonical_name.casefold(), ())
+    )
+
+
+def known_event_scope_conflict(meeting_key: str, source_url: str) -> bool:
+    """Correct the archived 2026 Vegas assignment made by the old US alias."""
+    source = urlparse(source_url)
+    return (
+        meeting_key == "1300"
+        and source.hostname == "press.pirelli.com"
+        and source.path in {
+            "/antonelli-hard-to-beat-in-austin/",
+            "/antonelli-chases-title-from-soft-shod-pole-position/",
+            "/in-the-land-of-the-cowboys/",
+            "/leclerc-tops-both-friday-sessions-on-soft-tyres/",
+        }
+    )
+
+
 def pirelli_event_archive_url(target: MeetingDiscoveryTarget) -> str:
     tag = pirelli_event_tags(target)[0]
     return f"{PIRELLI_EVENT_ARCHIVE_URL}?h=1&t={quote_plus(tag)}"
@@ -218,6 +248,26 @@ def _explicit_sprint_strategy(text: str) -> bool:
 
 def _explicit_race_strategy(text: str) -> bool:
     """Recognize current-event Grand Prix guidance, not incidental session words."""
+    # Qualifying reports can establish the upcoming race in a lead sentence
+    # and publish its strategy later in the same article.
+    upcoming_races = re.finditer(
+        r"\b(?:tomorrow['’]s (?:race|grand prix)|the race gets under way|"
+        r"we approach the [^.!?]{1,50} grand prix)\b", text
+    )
+    for upcoming_race in upcoming_races:
+        identity = text[max(0, upcoming_race.start() - 500) : upcoming_race.end() + 250]
+        if not re.search(r"\b(?:grand prix|sunday)\b", identity):
+            continue
+        guidance = text[upcoming_race.start() : upcoming_race.end() + 1400]
+        if re.search(
+            r"\b(?:"
+            r"(?:one|two|three)[ -]stop (?:race|strategy)\b[^.!?]{0,95}"
+            r"\b(?:competitive options?|preferred option)|"
+            r"most competitive simulation\b[^.!?]{0,100}\bstints?"
+            r")\b",
+            guidance,
+        ):
+            return True
 
     historical_markers = (
         "last year's",
@@ -370,6 +420,8 @@ def discover_for_meeting(
     upper_bound = target.weekend_end.astimezone(UTC) + timedelta(days=2)
     out: list[ReleaseCandidate] = []
     for entry in entries:
+        if known_event_scope_conflict(target.meeting_key, entry.url):
+            continue
         if entry.published_at is not None and not (
             lower_bound <= entry.published_at <= upper_bound
         ):
@@ -400,7 +452,10 @@ def discover_for_meeting(
             ExtractionStatus.ACCEPTED
             if (
                 "exact_event_tag" in reasons
-                or (purpose == ReleasePurpose.COMPOUND_NOMINATION and bool(title_hits))
+                or (
+                    purpose == ReleasePurpose.COMPOUND_NOMINATION
+                    and (title_hits or summary_hits)
+                )
             )
             else ExtractionStatus.NEEDS_REVIEW
         )

@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 from .archive import PirelliArchive, list_normalized_releases
 from .contracts import ArtifactVersion, NormalizedFact, PirelliRelease, SessionScope
+from .discovery import known_event_scope_conflict
 from .snapshot import PirelliEvidenceSnapshot, aggregate_releases
 
 
@@ -51,6 +52,8 @@ class PirelliEvidenceStore:
         cutoff = _utc(evidence_cutoff)
         admitted: list[PirelliRelease] = []
         for release in list_normalized_releases(self.archive, str(meeting_key)):
+            if known_event_scope_conflict(str(meeting_key), release.source_url):
+                continue
             parent = self.archive.get_version(str(meeting_key), release.release_id)
             if parent is None or not _artifact_admissible(parent, cutoff):
                 continue
@@ -111,6 +114,8 @@ class PirelliEvidenceStore:
         cutoff = _utc(evidence_cutoff)
         admitted: list[PirelliRelease] = []
         for release in list_normalized_releases(self.archive, str(meeting_key)):
+            if known_event_scope_conflict(str(meeting_key), release.source_url):
+                continue
             parent = self.archive.get_version(str(meeting_key), release.release_id)
             if (
                 release.applicability.meeting_key != str(meeting_key)

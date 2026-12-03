@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import logging
 import os
 import re
 from datetime import UTC, datetime, timedelta
@@ -292,6 +293,9 @@ def main() -> None:
         import uvicorn
 
         from .api import create_app
+
+        logging.basicConfig()
+        logging.getLogger("slipstream.pirelli").setLevel(logging.INFO)
 
         def refresh_served_catalog():
             if args.catalog_years and args.path.is_dir():

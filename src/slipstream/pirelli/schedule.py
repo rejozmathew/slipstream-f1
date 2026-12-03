@@ -23,6 +23,9 @@ class RefreshPolicy:
     failed_retry_interval: timedelta = timedelta(minutes=30)
 
 
+_DEFAULT_POLICY = RefreshPolicy()
+
+
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
@@ -31,7 +34,7 @@ def startup_refresh_due(
     *,
     now: datetime,
     last_refresh_at: datetime | None,
-    policy: RefreshPolicy = RefreshPolicy(),  # noqa: B008
+    policy: RefreshPolicy = _DEFAULT_POLICY,
 ) -> bool:
     if last_refresh_at is None:
         return True
@@ -43,7 +46,7 @@ def pre_weekend_refresh_due(
     now: datetime,
     weekend_start: datetime,
     last_refresh_at: datetime | None,
-    policy: RefreshPolicy = RefreshPolicy(),  # noqa: B008
+    policy: RefreshPolicy = _DEFAULT_POLICY,
 ) -> bool:
     """Occasional refresh in the week leading into a meeting; never page-driven."""
     now = _aware(now)
@@ -60,7 +63,7 @@ def planned_weekend_triggers(
     session_ends: tuple[tuple[str, datetime], ...],
     race_start: datetime | None,
     race_end: datetime | None,
-    policy: RefreshPolicy = RefreshPolicy(),  # noqa: B008
+    policy: RefreshPolicy = _DEFAULT_POLICY,
 ) -> tuple[RefreshTrigger, ...]:
     triggers = [
         RefreshTrigger(_aware(end) + policy.after_session_delay, f"post_session:{kind}")
@@ -97,7 +100,7 @@ def scheduled_refresh_reason(
     last_success_at: datetime | None,
     last_attempt_at: datetime | None,
     last_error: str | None,
-    policy: RefreshPolicy = RefreshPolicy(),  # noqa: B008
+    policy: RefreshPolicy = _DEFAULT_POLICY,
 ) -> str | None:
     """Return the one sparse trigger currently due for an app-owned refresh."""
 

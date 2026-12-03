@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from .contracts import SessionScope, WeekendDriverIdentity
-from .discovery import MeetingDiscoveryTarget, pirelli_event_tag
+from .discovery import (
+    MeetingDiscoveryTarget,
+    official_event_tag_aliases,
+    pirelli_event_tag,
+)
 from .ingest import PirelliIngestionService, PirelliIngestionTarget
 from .schedule import scheduled_refresh_reason
 
@@ -19,11 +24,16 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class PirelliRefreshState:
     last_attempt_at: datetime | None = None
+    last_completed_at: datetime | None = None
     last_success_at: datetime | None = None
     last_reason: str | None = None
     last_error: str | None = None
     normalized_releases: int = 0
     skipped_releases: int = 0
+    discovered_releases: int = 0
+    strategy_options: int = 0
+    skip_reasons: tuple[tuple[str, int], ...] = ()
+    last_outcome: str | None = None
 
 
 class PirelliRuntimeCoordinator:
@@ -98,7 +108,7 @@ class PirelliRuntimeCoordinator:
                 ),
                 race_start=_as_utc(race.date_start) if race is not None else None,
                 race_end=_as_utc(race.date_end) if race is not None else None,
-                last_success_at=state.last_success_at,
+                last_success_at=state.last_completed_at,
                 last_attempt_at=state.last_attempt_at,
                 last_error=state.last_error,
             )
@@ -127,7 +137,8 @@ class PirelliRuntimeCoordinator:
         reason: str,
     ) -> None:
         issues: list[str] = []
-        normalized = skipped = 0
+        normalized = skipped = discovered = options = 0
+        skip_reasons: Counter[str] = Counter()
         try:
             for descriptor in sorted(meeting_targets, key=lambda item: item.date_start):
                 target = await asyncio.to_thread(
@@ -137,6 +148,9 @@ class PirelliRuntimeCoordinator:
                 issues.extend(report.issues)
                 normalized += len(report.normalized_release_ids)
                 skipped += len(report.skipped_release_urls)
+                discovered += report.discovered_releases
+                options += report.strategy_options
+                skip_reasons.update(dict(report.skip_reasons))
             if issues:
                 raise RuntimeError("; ".join(issues))
         except Exception as error:  # noqa: BLE001 - observable state is retried
@@ -146,23 +160,56 @@ class PirelliRuntimeCoordinator:
                 last_error=message,
                 normalized_releases=normalized,
                 skipped_releases=skipped,
+                discovered_releases=discovered,
+                strategy_options=options,
+                skip_reasons=tuple(sorted(skip_reasons.items())),
+                last_outcome="FAILED",
             )
             logger.warning(
-                "Pirelli refresh failed for meeting %s (%s): %s",
+                "Pirelli refresh failed for meeting %s (%s): discovered=%d "
+                "normalized=%d options=%d skipped=%d reasons=%s; %s",
                 meeting_key,
                 reason,
+                discovered,
+                normalized,
+                options,
+                skipped,
+                dict(skip_reasons),
                 message,
             )
             return
+        prior = self._states[meeting_key]
+        if options:
+            outcome = "STRATEGY_OPTIONS"
+        elif normalized:
+            outcome = "NO_STRATEGY_OPTIONS"
+        elif discovered:
+            outcome = "NO_USABLE_RELEASE"
+        else:
+            outcome = "NO_ARTICLES"
         self._states[meeting_key] = replace(
-            self._states[meeting_key],
-            last_success_at=attempted,
+            prior,
+            last_completed_at=attempted,
+            last_success_at=attempted if normalized else prior.last_success_at,
             last_error=None,
             normalized_releases=normalized,
             skipped_releases=skipped,
+            discovered_releases=discovered,
+            strategy_options=options,
+            skip_reasons=tuple(sorted(skip_reasons.items())),
+            last_outcome=outcome,
         )
         logger.info(
-            "Pirelli refresh completed for meeting %s (%s)", meeting_key, reason
+            "Pirelli refresh for meeting %s (%s): %s discovered=%d normalized=%d "
+            "options=%d skipped=%d reasons=%s",
+            meeting_key,
+            reason,
+            outcome,
+            discovered,
+            normalized,
+            options,
+            skipped,
+            dict(skip_reasons),
         )
 
     def _target(
@@ -229,18 +276,13 @@ def build_ingestion_target(
             )
             for driver in resource.final_state.drivers.values()
         )
-    event_tag = pirelli_event_tag(int(descriptor.year), str(descriptor.meeting_name))
-    country = getattr(descriptor, "country", None)
-    country_tag = (
-        pirelli_event_tag(int(descriptor.year), f"{country} Grand Prix")
-        if country
-        else None
-    )
+    season = int(descriptor.year)
+    meeting_name = str(descriptor.meeting_name)
     return PirelliIngestionTarget(
         MeetingDiscoveryTarget(
             meeting_key=meeting_key,
-            canonical_name=str(descriptor.meeting_name),
-            season=int(descriptor.year),
+            canonical_name=meeting_name,
+            season=season,
             weekend_start=_as_utc(inventory[0].date_start),
             weekend_end=_as_utc(inventory[-1].date_end),
             aliases=tuple(
@@ -253,10 +295,8 @@ def build_ingestion_target(
                     if value
                 )
             ),
-            exact_tag=event_tag,
-            tag_aliases=(country_tag,)
-            if country_tag is not None and country_tag != event_tag
-            else (),
+            exact_tag=pirelli_event_tag(season, meeting_name),
+            tag_aliases=official_event_tag_aliases(season, meeting_name),
         ),
         target_session_key=str(descriptor.key),
         session_scope=(

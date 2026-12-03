@@ -101,11 +101,14 @@ class PirelliPublicClient:
                         response.raise_for_status()
                         final_url = str(response.url)
                         self._validate_url(final_url)
-                        body = await response.content.read(self.max_bytes + 1)
-                        if len(body) > self.max_bytes:
-                            raise ValueError(
-                                f"Pirelli artifact exceeds {self.max_bytes} bytes"
-                            )
+                        buffer = bytearray()
+                        async for chunk in response.content.iter_chunked(64 * 1024):
+                            if len(buffer) + len(chunk) > self.max_bytes:
+                                raise ValueError(
+                                    f"Pirelli artifact exceeds {self.max_bytes} bytes"
+                                )
+                            buffer.extend(chunk)
+                        body = bytes(buffer)
                         media_type = (
                             response.headers.get(
                                 "Content-Type", "application/octet-stream"

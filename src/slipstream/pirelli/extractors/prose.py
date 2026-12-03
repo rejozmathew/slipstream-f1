@@ -23,6 +23,7 @@ from ..contracts import (
     SourceEvidence,
     StrategyFieldEvidence,
     StrategyOption,
+    StrategyOrder,
     StrategyRank,
     UnresolvedClaim,
 )
@@ -151,6 +152,7 @@ def _rank(text: str) -> StrategyRank:
 
     affirmative = (
         rf"\b(?:the\s+)?{rank_word}\s+(?:strategy|tactic|option|solution|choice)\b",
+        r"\bthe most competitive simulation\b",
         (
             rf"\b(?:is|are|would\s+be|remains?|appears?\s+to\s+be|looks?\s+like)\s+"
             rf"(?:the\s+)?{rank_word}\b"
@@ -294,6 +296,7 @@ def _make(
     conditions: tuple[str, ...] = (),
     caveats: tuple[str, ...] = (),
     annotate: bool = True,
+    order: StrategyOrder = StrategyOrder.ORDERED,
     applicability: FactApplicability = FactApplicability(),  # noqa: B008
 ) -> StrategyOption:
     sequence_ev = _evidence(artifact_id, source_url, evidence_text)
@@ -327,6 +330,7 @@ def _make(
         stop_count=len(compounds) - 1,
         compounds=compounds,
         pit_windows=windows,
+        order=order,
         published_delta_seconds=extracted_delta,
         published_delta_seconds_range=extracted_range,
         conditions=all_conditions,
@@ -421,15 +425,79 @@ def extract_strategy_prose(
                 continue
             seq = tuple(item for item in parsed if item is not None)
             win = _window(sentence) if len(seq) == 2 and len(all_direct) == 1 else None
+            evidence_text = sentence.strip()
+            if (
+                win is None
+                and len(seq) == 2
+                and len(all_direct) == 1
+                and re.search(r"\bone[- ]stop\b", sentence, re.IGNORECASE)
+                and not re.search(r"\balternatives?\b|\bor\b", sentence, re.IGNORECASE)
+                and sentence_index + 1 < len(sentences)
+            ):
+                following = sentences[sentence_index + 1].strip()
+                if re.fullmatch(
+                    rf"(?:the\s+)?pit[- ]stop\s+window\s+(?:falls|is)\s+{_WIN}[.!]?",
+                    following,
+                    re.IGNORECASE,
+                ):
+                    win = _window(following)
+                    if win is not None:
+                        evidence_text = f"{evidence_text} {following}"
             options.append(
                 _make(
                     source_url=source_url,
                     artifact_id=artifact_id,
                     compounds=seq,
                     windows=(win,) + (None,) * max(0, len(seq) - 2),
-                    evidence_text=sentence.strip(),
+                    evidence_text=evidence_text,
                     rank_text=(previous + " " + sentence).strip(),
                     annotate=len(all_direct) == 1,
+                    applicability=applicability,
+                )
+            )
+
+    # A two-stop option may state its stint counts without putting them in order.
+    stint_counts = re.compile(
+        rf"\b(?:two[- ]stop\s+strategy\b[^.!?]{{0,100}}\bfeaturing|"
+        rf"(?:the\s+)?most competitive simulation\b[^.!?]{{0,40}}\bfeatures?)"
+        rf"\s+two\s+stints?\s+on\s+(?:the\s+)?({_COMPOUND})\s+"
+        rf"and\s+one\s+on\s+(?:the\s+)?({_COMPOUND})\b",
+        re.IGNORECASE,
+    )
+    ordered_stints = re.compile(
+        rf"\btwo[- ]stop\s+strategy\b[^.!?]{{0,100}}\bstarting\s+on\s+"
+        rf"(?:the\s+)?({_COMPOUND}),?\s+followed\s+by\s+a\s+stint\s+on\s+"
+        rf"(?:the\s+)?({_COMPOUND})\s+and\s+(?:a\s+)?final\s+stint\s+"
+        rf"(?:once\s+again\s+)?on\s+(?:the\s+)?({_COMPOUND})\b",
+        re.IGNORECASE,
+    )
+    for sentence in sentences:
+        if re.search(r"\b(?:not|never|last year)\b", sentence, re.IGNORECASE):
+            continue
+        match = stint_counts.search(sentence)
+        if match is not None:
+            repeated, single = (Compound[name.upper()] for name in match.groups())
+            if repeated != single:
+                options.append(
+                    _make(
+                        source_url=source_url,
+                        artifact_id=artifact_id,
+                        compounds=(repeated, repeated, single),
+                        windows=(None, None),
+                        evidence_text=sentence.strip(),
+                        order=StrategyOrder.UNKNOWN,
+                        applicability=applicability,
+                    )
+                )
+        match = ordered_stints.search(sentence)
+        if match is not None:
+            options.append(
+                _make(
+                    source_url=source_url,
+                    artifact_id=artifact_id,
+                    compounds=tuple(Compound[name.upper()] for name in match.groups()),
+                    windows=(None, None),
+                    evidence_text=sentence.strip(),
                     applicability=applicability,
                 )
             )

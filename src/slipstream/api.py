@@ -694,7 +694,8 @@ def create_app(
                 "lastCheckAt": pirelli_coordinator.last_check_at if pirelli_coordinator else None,
                 "nextCheckAt": pirelli_coordinator.next_check_at if pirelli_coordinator else None,
                 "meetings": {
-                    key: asdict(value) for key, value in pirelli_coordinator.states.items()
+                    key: {**asdict(value), "skip_reasons": dict(value.skip_reasons)}
+                    for key, value in pirelli_coordinator.states.items()
                 } if pirelli_coordinator else {},
             },
         }

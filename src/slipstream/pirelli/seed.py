@@ -22,7 +22,7 @@ from .archive import (
     release_from_payload,
     save_normalized_release,
 )
-from .config import NORMALIZER_VERSION
+from .config import BUNDLED_SEED_NORMALIZER_VERSION, NORMALIZER_VERSION
 from .contracts import ArtifactVersion, PirelliRelease, SourceType
 from .metadata import metadata_path, read_pirelli_metadata
 
@@ -191,8 +191,9 @@ def validate_pirelli_seed_bytes(data: bytes) -> dict[str, Any]:
         raise ValueError(f"invalid compressed Pirelli seed: {error}") from error
     if not isinstance(payload, dict) or payload.get("format") != PIRELLI_SEED_FORMAT:
         raise ValueError("unsupported Pirelli seed format")
-    if payload.get("normalizerVersion") != NORMALIZER_VERSION:
-        raise ValueError("Pirelli seed normalizer version is not current")
+    seed_normalizer = payload.get("normalizerVersion")
+    if seed_normalizer not in (BUNDLED_SEED_NORMALIZER_VERSION, NORMALIZER_VERSION):
+        raise ValueError("unsupported Pirelli seed normalizer version")
     integrity = payload.get("integrity")
     if not isinstance(integrity, dict) or integrity.get("algorithm") != "sha256":
         raise ValueError("Pirelli seed integrity metadata is missing")
@@ -241,8 +242,8 @@ def validate_pirelli_seed_bytes(data: bytes) -> dict[str, Any]:
             if not isinstance(raw_release, dict) or raw_release.get("format") != NORMALIZED_FORMAT:
                 raise ValueError("Pirelli seed normalized release format is invalid")
             release = release_from_payload(raw_release)
-            if release.normalizer_version != NORMALIZER_VERSION:
-                raise ValueError("Pirelli seed release normalizer version is not current")
+            if release.normalizer_version != seed_normalizer:
+                raise ValueError("Pirelli seed release normalizer version does not match")
             if release.applicability.meeting_key != meeting_key:
                 raise ValueError("Pirelli seed release meeting scope does not match")
             parent = artifact_map.get(release.release_id)
