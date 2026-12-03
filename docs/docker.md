@@ -2,6 +2,8 @@
 
 Slipstream is distributed as one Linux container. The image uses Node only to compile the React application; the runtime contains one Python process serving the browser, REST API, and WebSocket on internal port `3344`.
 
+For multi-platform releases, BuildKit compiles the static browser assets on the builder's native platform and copies them into each target Python image.
+
 It runs under Docker Desktop on Windows and macOS, Docker Engine on Linux, and compatible container platforms.
 
 ## Run the published image

@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:22-alpine AS web-builder
+# Vite emits static browser assets, so compile them on the builder's platform.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web-builder
 
 WORKDIR /app
 COPY web/package.json web/package-lock.json ./
